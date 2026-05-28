@@ -26,9 +26,10 @@ const program = new Command();
 const config = new Conf({ projectName: "ag-export" });
 
 const HOME = os.homedir();
-const AG_DIR = path.join(HOME, ".gemini", "antigravity");
-const CONVERSATIONS_DIR = path.join(AG_DIR, "conversations");
-const IMPLICIT_DIR = path.join(AG_DIR, "implicit");
+const AG_DIRS = [
+  path.join(HOME, ".gemini", "antigravity-ide"),
+  path.join(HOME, ".gemini", "antigravity"),
+];
 
 /**
  * Connect to a running Antigravity instance.
@@ -68,10 +69,13 @@ async function gatherConversations(port: number, csrf: string) {
   const summaries = (await getAllTrajectories(port, csrf)) || {};
   const allIds = new Set(Object.keys(summaries));
 
-  for (const dir of [CONVERSATIONS_DIR, IMPLICIT_DIR]) {
-    if (fs.existsSync(dir)) {
-      const files = fs.readdirSync(dir).filter((f) => f.endsWith(".pb"));
-      files.forEach((f) => allIds.add(path.parse(f).name));
+  for (const agDir of AG_DIRS) {
+    for (const subDir of ["conversations", "implicit"]) {
+      const fullPath = path.join(agDir, subDir);
+      if (fs.existsSync(fullPath)) {
+        const files = fs.readdirSync(fullPath).filter((f) => f.endsWith(".pb"));
+        files.forEach((f) => allIds.add(path.parse(f).name));
+      }
     }
   }
 
@@ -82,13 +86,21 @@ async function gatherConversations(port: number, csrf: string) {
     const stepCount = meta.stepCount || 10000;
 
     if (!meta.lastModifiedTime) {
-      let pbPath = path.join(CONVERSATIONS_DIR, `${cascadeId}.pb`);
-      if (!fs.existsSync(pbPath)) {
-        pbPath = path.join(IMPLICIT_DIR, `${cascadeId}.pb`);
+      let foundPbPath = "";
+      for (const agDir of AG_DIRS) {
+        for (const subDir of ["conversations", "implicit"]) {
+          const pbPath = path.join(agDir, subDir, `${cascadeId}.pb`);
+          if (fs.existsSync(pbPath)) {
+            foundPbPath = pbPath;
+            break;
+          }
+        }
+        if (foundPbPath) break;
       }
-      if (fs.existsSync(pbPath)) {
+
+      if (foundPbPath) {
         try {
-          const stats = fs.statSync(pbPath);
+          const stats = fs.statSync(foundPbPath);
           meta.lastModifiedTime = stats.mtime.toISOString();
         } catch (e) { }
       }
@@ -376,14 +388,22 @@ program
   .action(async () => {
     console.log(`\n${chalk.bold("ag-export info")}\n`);
 
-    const convCount = fs.existsSync(CONVERSATIONS_DIR) ? fs.readdirSync(CONVERSATIONS_DIR).filter(f => f.endsWith(".pb")).length : 0;
-    const implCount = fs.existsSync(IMPLICIT_DIR) ? fs.readdirSync(IMPLICIT_DIR).filter(f => f.endsWith(".pb")).length : 0;
+    let grandTotal = 0;
+    for (const agDir of AG_DIRS) {
+      const name = path.basename(agDir);
+      console.log(`  📂 Storage Directory [${name}]: ${agDir}`);
+      const convDir = path.join(agDir, "conversations");
+      const implDir = path.join(agDir, "implicit");
 
-    console.log(`  📁 Conversations dir: ${CONVERSATIONS_DIR}`);
-    console.log(`     Active:   ${convCount} .pb files`);
-    console.log(`  📁 Implicit dir:      ${IMPLICIT_DIR}`);
-    console.log(`     Archived: ${implCount} .pb files`);
-    console.log(`     Total:    ${convCount + implCount} conversations\n`);
+      const convCount = fs.existsSync(convDir) ? fs.readdirSync(convDir).filter(f => f.endsWith(".pb")).length : 0;
+      const implCount = fs.existsSync(implDir) ? fs.readdirSync(implDir).filter(f => f.endsWith(".pb")).length : 0;
+
+      console.log(`     Active (conversations): ${convCount} .pb files`);
+      console.log(`     Archived (implicit):    ${implCount} .pb files`);
+      console.log(`     Subtotal:               ${convCount + implCount} conversations`);
+      grandTotal += (convCount + implCount);
+    }
+    console.log(`\n  📊 Grand Total across all directories: ${grandTotal} conversations\n`);
 
     const servers = await discoverLanguageServers();
     if (servers.length > 0) {
