@@ -1,0 +1,4 @@
+# Hybrid SQLite Summaries and Hub Daemon Discovery for Antigravity 2.x
+
+Antigravity 2.x replaced the legacy `language_server` process and `.pb` protobuf files with the **Hub Daemon (`agy`)** and per-conversation SQLite databases (**Conversation Database (`.db`)**), while changing `GetAllCascadeTrajectories` to return only active in-memory **Cascades**. To ensure sub-second catalog discovery without external native dependencies, we discover endpoints first from `daemon/hub_<port>.json` (falling back to process scanning for `agy` and `language_server`) and build the **Cascade** catalog using a hybrid strategy: reading the **Summaries Database (`conversation_summaries.db`)** via Node's built-in `node:sqlite` first, merging with physical `.db` files, and falling back to `SearchConversations` + `GetConversationMetadata` gRPC-Web RPCs when SQLite is unavailable or unindexed.
+
