@@ -4,12 +4,12 @@
 
 **Blocked by:** 01 — Hub Daemon Discovery & Storage Diagnostics (`ag info`)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] `gatherConversations` reads the **Summaries Database (`conversation_summaries.db`)** in read-only mode to populate **Cascade** titles (`title || preview`), step counts, timestamps, and `workspace_uris` without mutating the database.
-- [ ] Merges and deduplicates **Cascades** across `conversation_summaries.db`, `conversations/*.db`, and `GetAllCascadeTrajectories`, while skipping `.done`, `.db-shm`, `.db-wal`, and unreadable orphan **Legacy Implicit Conversation (`.pb`)** files.
-- [ ] Falls back to `SearchConversations` and on-demand `GetConversationMetadata` when `conversation_summaries.db` is absent or a discovered **Conversation Database (`.db`)** entry lacks workspace metadata.
-- [ ] `ag list --current` and `ag export --current` accurately filter **Cascades** matching the current working directory URI.
-- [ ] `agTrajectorySteps` fetches all steps reliably even when cached `stepCount` is 0 or outdated.
-- [ ] Automated tests cover hybrid catalog assembly, API fallback when SQLite is absent, `--current` workspace filtering, and orphan `.pb` exclusion.
+- [x] `gatherConversations` reads the **Summaries Database (`conversation_summaries.db`)** in read-only mode to populate **Cascade** titles (`title || preview`), step counts, timestamps, and `workspace_uris` without mutating the database.
+- [x] Merges and deduplicates **Cascades** across `conversation_summaries.db`, `conversations/*.db`, and `GetAllCascadeTrajectories`, while skipping `.done`, `.db-shm`, `.db-wal`, and unreadable orphan **Legacy Implicit Conversation (`.pb`)** files.
+- [x] Falls back to `SearchConversations` and on-demand `GetConversationMetadata` when `conversation_summaries.db` is absent or a discovered **Conversation Database (`.db`)** entry lacks workspace metadata.
+- [x] `ag list --current` and `ag export --current` accurately filter **Cascades** matching the current working directory URI.
+- [x] `agTrajectorySteps` fetches all steps reliably even when cached `stepCount` is 0 or outdated.
+- [x] Automated tests cover hybrid catalog assembly, API fallback when SQLite is absent, `--current` workspace filtering, and orphan `.pb` exclusion.
 

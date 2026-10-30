@@ -1,6 +1,6 @@
 {
   "name": "antigravity-history-export",
-  "version": "1.0.0",
+  "version": "1.2.0",
   "description": "Export Antigravity AI history locally with built-in privacy redaction",
   "type": "module",
   "main": "dist/cli.js",
@@ -10,7 +10,8 @@
   },
   "scripts": {
     "build": "tsc",
-    "start": "node dist/cli.js",
+    "test": "pnpm build && node --no-warnings --test dist/*.test.js",
+    "start": "node --no-warnings dist/cli.js",
     "dev": "ts-node --esm src/cli.ts"
   },
   "keywords": [

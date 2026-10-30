@@ -9,8 +9,16 @@ import { SingleBar, Presets } from "cli-progress";
 import { format } from "date-fns";
 import { pathToFileURL } from "url";
 
-import { getAllTrajectories, getTrajectorySteps } from "./api.js";
-import { discoverLanguageServers, findWorkingEndpoint } from "./discovery.js";
+import { getTrajectorySteps } from "./api.js";
+import {
+  discoverLanguageServers,
+  findWorkingEndpoint,
+  gatherConversations,
+  inspectStorageDirs,
+  isCurrentWorkspace,
+  DEFAULT_AG_DIRS,
+  WorkingEndpoint,
+} from "./discovery.js";
 import { parseSteps, FieldLevel } from "./parser.js";
 import { Anonymizer, redactFull } from "./redactor.js";
 import {
@@ -25,132 +33,45 @@ const pkg = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.ur
 const program = new Command();
 const config = new Conf({ projectName: "ag-export" });
 
-const HOME = os.homedir();
-const AG_DIRS = [
-  path.join(HOME, ".gemini", "antigravity-ide"),
-  path.join(HOME, ".gemini", "antigravity"),
-];
+const AG_DIRS = DEFAULT_AG_DIRS;
 
 /**
- * Connect to a running Antigravity instance.
+ * Connect to a running Antigravity Hub Daemon or LanguageServer instance.
  */
-async function connect(port?: number, token?: string) {
+async function connect(port?: number, token?: string): Promise<WorkingEndpoint> {
   if (port && token) {
     console.log(`  Using manual endpoint: port=${port}`);
-    return { port, csrf: token, pid: 0 };
+    const manualEndpoint = await findWorkingEndpoint([], port, token, AG_DIRS);
+    return manualEndpoint || { port, csrf: token, pid: 0, protocol: "https" };
   }
 
-  console.log(chalk.cyan("  🔍 Discovering LanguageServer instances..."));
-  const servers = await discoverLanguageServers();
-  if (servers.length === 0) {
-    console.error(chalk.red("  ✗ No running Antigravity instances found."));
-    console.error("    Please open Antigravity IDE and try again.");
-    process.exit(1);
-  }
-
-  console.log(`  Found ${servers.length} process(es), probing ports...`);
-  const endpoint = await findWorkingEndpoint(servers, port, token);
+  console.log(chalk.cyan("  🔍 Discovering Antigravity Hub Daemon / LanguageServer instances..."));
+  // Try fast daemon file discovery first before slow process scan
+  let endpoint = await findWorkingEndpoint([], undefined, undefined, AG_DIRS);
   if (!endpoint) {
-    console.error(chalk.red("  ✗ Could not connect to any LanguageServer."));
+    const servers = await discoverLanguageServers(AG_DIRS);
+    if (servers.length === 0) {
+      console.error(chalk.red("  ✗ No running Antigravity instances found."));
+      console.error("    Please open Antigravity IDE and try again.");
+      process.exit(1);
+    }
+
+    console.log(`  Found ${servers.length} process(es), probing ports...`);
+    endpoint = await findWorkingEndpoint(servers, port, token, AG_DIRS);
+  }
+
+  if (!endpoint) {
+    console.error(chalk.red("  ✗ Could not connect to any Hub Daemon or LanguageServer."));
     console.error("    Try specifying --port and --token manually.");
     process.exit(1);
   }
 
+  const verInfo = endpoint.lsVersion ? `, v${endpoint.lsVersion}` : "";
   console.log(
-    chalk.green(`  ✓ Connected`) + ` (PID ${endpoint.pid}, port ${endpoint.port})`
+    chalk.green(`  ✓ Connected`) +
+      ` (PID ${endpoint.pid}, ${endpoint.protocol}://127.0.0.1:${endpoint.port}${verInfo})`
   );
   return endpoint;
-}
-
-/**
- * Helper to gather conversation summaries from API and physical files.
- */
-async function gatherConversations(port: number, csrf: string) {
-  const summaries = (await getAllTrajectories(port, csrf)) || {};
-  const allIds = new Set(Object.keys(summaries));
-
-  for (const agDir of AG_DIRS) {
-    for (const subDir of ["conversations", "implicit"]) {
-      const fullPath = path.join(agDir, subDir);
-      if (fs.existsSync(fullPath)) {
-        const files = fs.readdirSync(fullPath).filter((f) => f.endsWith(".pb"));
-        files.forEach((f) => allIds.add(path.parse(f).name));
-      }
-    }
-  }
-
-  const conversations = [];
-  for (const cascadeId of allIds) {
-    const meta = summaries[cascadeId] || {};
-    const title = meta.title || "";
-    const stepCount = meta.stepCount || 10000;
-
-    if (!meta.lastModifiedTime) {
-      let foundPbPath = "";
-      for (const agDir of AG_DIRS) {
-        for (const subDir of ["conversations", "implicit"]) {
-          const pbPath = path.join(agDir, subDir, `${cascadeId}.pb`);
-          if (fs.existsSync(pbPath)) {
-            foundPbPath = pbPath;
-            break;
-          }
-        }
-        if (foundPbPath) break;
-      }
-
-      if (foundPbPath) {
-        try {
-          const stats = fs.statSync(foundPbPath);
-          meta.lastModifiedTime = stats.mtime.toISOString();
-        } catch (e) { }
-      }
-    }
-
-    conversations.push({
-      cascade_id: cascadeId,
-      title,
-      step_count: stepCount,
-      metadata: meta,
-    });
-  }
-
-  conversations.sort((a, b) => {
-    const timeA = a.metadata.lastModifiedTime || "";
-    const timeB = b.metadata.lastModifiedTime || "";
-    return timeB.localeCompare(timeA);
-  });
-
-  return conversations;
-}
-
-/**
- * Standardize URI for path comparison.
- */
-function normalizeUri(uri: string): string {
-  try {
-    const url = new URL(uri);
-    return url.toString().toLowerCase().replace(/\/$/, "");
-  } catch {
-    return uri.toLowerCase().replace(/\/$/, "");
-  }
-}
-
-/**
- * Check if a conversation matches the specified workspace URI.
- */
-function isCurrentWorkspace(conv: any, targetUri: string): boolean {
-  const metadata = conv.metadata || {};
-  const workspaces = metadata.workspaces || metadata.trajectoryMetadata?.workspaces || [];
-  if (!Array.isArray(workspaces)) return false;
-
-  const normalizedTarget = normalizeUri(targetUri);
-  return workspaces.some((w: any) => {
-    const wsUri = w.workspaceFolderAbsoluteUri;
-    if (!wsUri) return false;
-    const normalizedWs = normalizeUri(wsUri);
-    // Return true if the current folder is the workspace or a subfolder of it
-    return normalizedTarget.startsWith(normalizedWs);
-  });
 }
 
 /**
@@ -238,7 +159,7 @@ program
     );
 
     console.log("  📋 Fetching conversation list...");
-    let conversations = await gatherConversations(endpoint.port, endpoint.csrf);
+    let conversations = await gatherConversations(endpoint, AG_DIRS);
     if (conversations.length === 0) {
       console.log(chalk.yellow("  No conversations found."));
       process.exit(0);
@@ -290,7 +211,8 @@ program
           endpoint.port,
           endpoint.csrf,
           conv.cascade_id,
-          conv.step_count
+          conv.step_count,
+          endpoint.protocol
         );
         const messages = parseSteps(steps, options.level as any);
         totalMessages += messages.length;
@@ -367,7 +289,7 @@ program
       options.token
     );
 
-    let conversations = await gatherConversations(endpoint.port, endpoint.csrf);
+    let conversations = await gatherConversations(endpoint, AG_DIRS);
     if (options.current) {
       const cwdUri = pathToFileURL(process.cwd()).toString();
       console.log(chalk.cyan(`  🎯 Filtering for current project: ${process.cwd()}`));
@@ -384,35 +306,49 @@ program
 
 program
   .command("info")
-  .description("Show Antigravity storage and LanguageServer info.")
+  .description("Show Antigravity storage and Hub Daemon / LanguageServer info.")
   .action(async () => {
     console.log(`\n${chalk.bold("ag-export info")}\n`);
 
-    let grandTotal = 0;
-    for (const agDir of AG_DIRS) {
-      const name = path.basename(agDir);
-      console.log(`  📂 Storage Directory [${name}]: ${agDir}`);
-      const convDir = path.join(agDir, "conversations");
-      const implDir = path.join(agDir, "implicit");
-
-      const convCount = fs.existsSync(convDir) ? fs.readdirSync(convDir).filter(f => f.endsWith(".pb")).length : 0;
-      const implCount = fs.existsSync(implDir) ? fs.readdirSync(implDir).filter(f => f.endsWith(".pb")).length : 0;
-
-      console.log(`     Active (conversations): ${convCount} .pb files`);
-      console.log(`     Archived (implicit):    ${implCount} .pb files`);
-      console.log(`     Subtotal:               ${convCount + implCount} conversations`);
-      grandTotal += (convCount + implCount);
+    const overview = inspectStorageDirs(AG_DIRS);
+    for (const dir of overview.directories) {
+      console.log(`  📂 Storage Directory [${dir.name}]: ${dir.path}`);
+      if (dir.summariesIndexCount > 0) {
+        console.log(`     Summaries DB (conversation_summaries.db): ${dir.summariesIndexCount} indexed`);
+      }
+      console.log(`     Active Conversation DBs (.db):            ${dir.activeDbCount} .db files`);
+      if (dir.doneMarkerCount > 0) {
+        console.log(`     Migrated Markers (.done):                 ${dir.doneMarkerCount} .done files`);
+      }
+      if (dir.legacyPbCount > 0) {
+        console.log(`     Legacy Conversations (.pb):               ${dir.legacyPbCount} .pb files`);
+      }
     }
-    console.log(`\n  📊 Grand Total across all directories: ${grandTotal} conversations\n`);
+    console.log(
+      `\n  📊 Unique Active Conversation DBs (.db): ${overview.uniqueActiveDbCount}` +
+        (overview.totalLegacyPbCount > 0
+          ? `  |  Legacy (.pb): ${overview.totalLegacyPbCount}`
+          : "") +
+        "\n"
+    );
 
-    const servers = await discoverLanguageServers();
+    const servers = await discoverLanguageServers(AG_DIRS);
     if (servers.length > 0) {
-      console.log(`  🖥️  LanguageServer processes: ${servers.length}`);
+      console.log(`  🖥️  Hub Daemon / LanguageServer instances: ${servers.length}`);
       servers.forEach((srv) => {
-        console.log(`     PID ${srv.pid}: token=${srv.csrf.slice(0, 12)}...`);
+        const ports = [
+          srv.httpsPort ? `https=${srv.httpsPort}` : "",
+          srv.hubPort ? `http=${srv.hubPort}` : "",
+        ]
+          .filter(Boolean)
+          .join(", ");
+        const ver = srv.lsVersion ? ` v${srv.lsVersion}` : "";
+        console.log(
+          `     PID ${srv.pid}${ver}: token=${srv.csrf.slice(0, 12)}...${ports ? ` (${ports})` : ""}`
+        );
       });
     } else {
-      console.log(chalk.yellow("  ⚠ No running LanguageServer instances found"));
+      console.log(chalk.yellow("  ⚠ No running Hub Daemon / LanguageServer instances found"));
     }
     console.log();
   });
@@ -432,21 +368,15 @@ program
 
     while (true) {
       try {
-        const servers = await discoverLanguageServers();
-        if (servers.length === 0) {
-          process.stdout.write(chalk.gray("\r  Waiting for Antigravity...      "));
-          await sleep(5000);
-          continue;
-        }
-
-        const endpoint = await findWorkingEndpoint(servers);
+        const endpoint = await findWorkingEndpoint([], undefined, undefined, AG_DIRS) ||
+          await findWorkingEndpoint(await discoverLanguageServers(AG_DIRS), undefined, undefined, AG_DIRS);
         if (!endpoint) {
-          process.stdout.write(chalk.gray("\r  Waiting for endpoint...       "));
+          process.stdout.write(chalk.gray("\r  Waiting for Antigravity...      "));
           await sleep(interval);
           continue;
         }
 
-        const conversations = await gatherConversations(endpoint.port, endpoint.csrf);
+        const conversations = await gatherConversations(endpoint, AG_DIRS);
         if (conversations.length === 0) {
           process.stdout.write(chalk.gray("\r  No conversations found...     "));
           await sleep(interval);
@@ -459,7 +389,7 @@ program
           console.log(chalk.gray(`  👀  Monitoring conversation: ${latest.cascade_id.slice(0, 12)}...`));
         }
 
-        const steps = await getTrajectorySteps(endpoint.port, endpoint.csrf, latest.cascade_id, 10);
+        const steps = await getTrajectorySteps(endpoint.port, endpoint.csrf, latest.cascade_id, 10, endpoint.protocol);
         const pendingSteps = steps.filter(
           (s: any) => s.status === "CORTEX_STEP_STATUS_WAITING" && s.requestedInteraction
         );

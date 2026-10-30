@@ -178,14 +178,18 @@ export class Anonymizer {
 
     const escaped = this.username.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     
-    // Path patterns
+    // Path patterns (macOS, Linux, Windows, and file:// URIs)
     let result = text.replace(
-      new RegExp(`/Users/${escaped}(?=/|[^a-zA-Z0-9_-]|$)`, "g"),
-      `/${this.usernameHash}`
+      new RegExp(`/Users/${escaped}(?=/|[^a-zA-Z0-9_-]|$)`, "gi"),
+      `/Users/${this.usernameHash}`
     );
     result = result.replace(
-      new RegExp(`/home/${escaped}(?=/|[^a-zA-Z0-9_-]|$)`, "g"),
-      `/${this.usernameHash}`
+      new RegExp(`\\\\Users\\\\${escaped}(?=\\\\|[^a-zA-Z0-9_-]|$)`, "gi"),
+      `\\Users\\${this.usernameHash}`
+    );
+    result = result.replace(
+      new RegExp(`/home/${escaped}(?=/|[^a-zA-Z0-9_-]|$)`, "gi"),
+      `/home/${this.usernameHash}`
     );
 
     // Word boundary pattern

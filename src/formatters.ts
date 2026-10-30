@@ -22,6 +22,13 @@ export function formatMarkdown(
     `- **Last Modified**: ${metadata.lastModifiedTime ?? "?"}`,
   ];
 
+  if (metadata.agentName) {
+    lines.push(`- **Agent**: \`${metadata.agentName}\``);
+  }
+  if (metadata.parentConversationId) {
+    lines.push(`- **Parent Cascade ID**: \`${metadata.parentConversationId}\``);
+  }
+
   const workspaces = metadata.workspaces || metadata.trajectoryMetadata?.workspaces || [];
   if (workspaces && Array.isArray(workspaces)) {
     const uris = workspaces
@@ -137,6 +144,20 @@ function formatMessageMd(msg: Message): string[] {
       if (content) {
         lines.push(`\`${content.slice(0, 500)}\``);
       }
+      if (msg.output) {
+        lines.push("");
+        lines.push("<details><summary>📤 Details</summary>");
+        lines.push("");
+        lines.push("```");
+        lines.push(
+          msg.output.length > 3000
+            ? `${msg.output.slice(0, 3000)}\n... (truncated)`
+            : msg.output
+        );
+        lines.push("```");
+        lines.push("");
+        lines.push("</details>");
+      }
     }
     lines.push("");
   }
@@ -168,6 +189,13 @@ export function buildConversationRecord(
     last_modified_time: metadata.lastModifiedTime || "",
     messages,
   };
+
+  if (metadata.agentName) {
+    record.agent_name = metadata.agentName;
+  }
+  if (metadata.parentConversationId) {
+    record.parent_cascade_id = metadata.parentConversationId;
+  }
 
   const workspaces = metadata.workspaces || [];
   if (Array.isArray(workspaces) && workspaces.length > 0) {

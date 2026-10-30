@@ -171,6 +171,68 @@ function parseStep(
     return { role: "tool", tool_name: "command_status", content: "[Check Command Status]" };
   }
 
+  if (stepType === "CORTEX_STEP_TYPE_GREP_SEARCH") {
+    const gs = step.grepSearch || {};
+    const query = gs.query || "";
+    const pathUri = gs.searchPathUri || "";
+    const countSuffix = gs.totalResults !== undefined ? ` (${gs.totalResults} results)` : "";
+    const targetSuffix = pathUri ? ` in ${pathUri}` : "";
+    const content = query ? `${query}${targetSuffix}${countSuffix}` : "[Grep Search]";
+    const msg: Message = { role: "tool", tool_name: "grep_search", content };
+    if (includeFull && gs.rawOutput) {
+      msg.output = gs.rawOutput;
+    }
+    return msg;
+  }
+
+  if (stepType === "CORTEX_STEP_TYPE_ASK_QUESTION") {
+    const aq = step.askQuestion || step.completedInteractions?.[0]?.request?.askQuestion || {};
+    const questions = Array.isArray(aq.questions) ? aq.questions : [];
+    const formatted = questions
+      .map((q: any) => {
+        const opts = Array.isArray(q.options)
+          ? q.options.map((o: any) => `  - ${o.text || o.id || ""}`).join("\n")
+          : "";
+        return opts ? `${q.question || ""}\n${opts}` : `${q.question || ""}`;
+      })
+      .filter(Boolean)
+      .join("\n\n");
+    return {
+      role: "tool",
+      tool_name: "ask_question",
+      content: formatted || "[Ask Question]",
+    };
+  }
+
+  if (stepType === "CORTEX_STEP_TYPE_BROWSER_SUBAGENT") {
+    const bs = step.browserSubagent || {};
+    const title = bs.taskName ? `[${bs.taskName}] ` : "";
+    const task = bs.task || bs.taskSummary || "[Browser Subagent]";
+    const msg: Message = {
+      role: "tool",
+      tool_name: "browser_subagent",
+      content: `${title}${task}`,
+    };
+    if (includeFull && bs.result) {
+      msg.output = String(bs.result);
+    }
+    return msg;
+  }
+
+  if (stepType === "CORTEX_STEP_TYPE_ERROR_MESSAGE") {
+    const em = step.errorMessage?.error || step.errorMessage || {};
+    const errText = em.userErrorMessage || em.modelErrorMessage || em.message || "[Step Error]";
+    const msg: Message = {
+      role: "tool",
+      tool_name: "error",
+      content: String(errText),
+    };
+    if (includeFull && em.modelErrorMessage && em.modelErrorMessage !== errText) {
+      msg.output = String(em.modelErrorMessage);
+    }
+    return msg;
+  }
+
   return null;
 }
 
